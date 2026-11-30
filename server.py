@@ -1,0 +1,1127 @@
+import csv
+import hashlib
+import hmac
+import math
+import os
+import random
+import re
+import secrets
+import threading
+import time
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+CSV_PATH = os.path.join(ROOT_DIR, "data", "ev_stations.csv")
+PUBLIC_DIR = os.path.join(ROOT_DIR, "public")
+
+LOCALITY_COORDS: Dict[str, tuple[float, float]] = {
+    "APJ Abdul Kalam Road": (28.5975, 77.2133),
+    "Aerocity": (28.5502, 77.1210),
+    "Akshardham": (28.6181, 77.2794),
+    "Alaknanda": (28.5269, 77.2533),
+    "Alipur": (28.7983, 77.1332),
+    "Anand Vihar": (28.6469, 77.3160),
+    "Andrews Ganj / Khel Gaon": (28.5625, 77.2244),
+    "Ashram Chowk": (28.5718, 77.2588),
+    "Azadpur": (28.7077, 77.1802),
+    "Babarpur": (28.6884, 77.2815),
+    "Badarpur": (28.4932, 77.3033),
+    "Badarpur / Mohan Cooperative": (28.5112, 77.2950),
+    "Badli": (28.7383, 77.1436),
+    "Bhikaji Cama Place": (28.5699, 77.1879),
+    "Burari": (28.7536, 77.1998),
+    "CR Park": (28.5393, 77.2485),
+    "Chanakyapuri": (28.5956, 77.1856),
+    "Connaught Place": (28.6315, 77.2167),
+    "Defence Colony": (28.5733, 77.2329),
+    "Delhi University / North Campus": (28.6946, 77.2145),
+    "Dhaula Kuan": (28.5919, 77.1616),
+    "Dilshad Garden": (28.6758, 77.3212),
+    "Dwarka Mor": (28.6194, 77.0332),
+    "Dwarka Sector 10": (28.5811, 77.0575),
+    "Dwarka Sector 12": (28.5924, 77.0405),
+    "Dwarka Sector 14": (28.6022, 77.0265),
+    "Dwarka Sector 19": (28.5775, 77.0471),
+    "Dwarka Sector 6": (28.5891, 77.0642),
+    "Dwarka Sector 7": (28.5841, 77.0715),
+    "GTB Nagar / Hudson Lane": (28.6980, 77.2069),
+    "GTB Nagar / Kingsway Camp": (28.7014, 77.2063),
+    "Gandhi Nagar": (28.6596, 77.2698),
+    "Gole Market": (28.6335, 77.2065),
+    "Golf Links": (28.6012, 77.2354),
+    "Greater Kailash II": (28.5342, 77.2432),
+    "Green Park": (28.5597, 77.2068),
+    "Gujranwala Town": (28.7015, 77.1912),
+    "Hauz Khas": (28.5494, 77.2001),
+    "Hauz Khas Village": (28.5535, 77.1942),
+    "IGI Airport / Aerocity": (28.5562, 77.1000),
+    "IP Extension / Patparganj": (28.6288, 77.3025),
+    "Indraprastha Estate": (28.6267, 77.2481),
+    "Janakpuri": (28.6219, 77.0878),
+    "Janakpuri / Virender Nagar": (28.6265, 77.0953),
+    "Jangpura": (28.5826, 77.2413),
+    "Janpath": (28.6258, 77.2191),
+    "Jasola": (28.5416, 77.2877),
+    "Jasola / Sarita Vihar": (28.5364, 77.2835),
+    "Jor Bagh": (28.5877, 77.2153),
+    "Kalkaji": (28.5388, 77.2584),
+    "Kamla Nagar": (28.6815, 77.2041),
+    "Karkardooma": (28.6490, 77.3036),
+    "Karol Bagh": (28.6519, 77.1905),
+    "Karol Bagh / Jhandewalan": (28.6458, 77.1995),
+    "Karol Bagh / Rajendra Place": (28.6431, 77.1799),
+    "Kashmere Gate": (28.6675, 77.2282),
+    "Khan Market": (28.6001, 77.2270),
+    "Kirti Nagar": (28.6548, 77.1419),
+    "Lajpat Nagar": (28.5677, 77.2433),
+    "Lajpat Nagar III": (28.5707, 77.2392),
+    "Lajpat Nagar IV": (28.5644, 77.2405),
+    "Laxmi Nagar": (28.6304, 77.2772),
+    "Lodhi Colony": (28.5861, 77.2255),
+    "Madhu Vihar / IP Extension": (28.6257, 77.3065),
+    "Malcha Marg": (28.6022, 77.1897),
+    "Malviya Nagar": (28.5335, 77.2116),
+    "Mansarover Garden": (28.6452, 77.1337),
+    "Mayur Vihar": (28.6054, 77.2952),
+    "Mayur Vihar Phase 1": (28.6042, 77.2943),
+    "Mayur Vihar Phase 2": (28.6135, 77.3068),
+    "Mayur Vihar Phase 3": (28.6119, 77.3301),
+    "Mayur Vihar Pocket 1": (28.6021, 77.2912),
+    "Meet Nagar": (28.6967, 77.2943),
+    "Model Town": (28.7058, 77.1939),
+    "Moti Nagar": (28.6579, 77.1424),
+    "Mukarba Chowk / Jahangirpuri": (28.7365, 77.1573),
+    "Mukherjee Nagar": (28.7073, 77.2145),
+    "Nangloi": (28.6828, 77.0645),
+    "Naraina": (28.6263, 77.1394),
+    "Narela": (28.8530, 77.0928),
+    "Nehru Enclave / Kalkaji": (28.5464, 77.2518),
+    "Nehru Place": (28.5491, 77.2533),
+    "New Friends Colony": (28.5621, 77.2698),
+    "Nirman Vihar / Laxmi Nagar": (28.6366, 77.2869),
+    "Okhla Phase 1": (28.5236, 77.2816),
+    "Okhla Phase 2": (28.5361, 77.2721),
+    "Okhla Phase 3": (28.5504, 77.2683),
+    "Paharganj / Central Delhi": (28.6448, 77.2112),
+    "Panchsheel Park": (28.5425, 77.2166),
+    "Paschim Vihar": (28.6692, 77.0938),
+    "Patparganj": (28.6345, 77.3082),
+    "Peeragarhi": (28.6797, 77.0926),
+    "Pitampura": (28.6989, 77.1392),
+    "Pitampura / NSP": (28.6952, 77.1526),
+    "Pitampura / Rani Bagh": (28.6873, 77.1306),
+    "Preet Vihar": (28.6416, 77.2952),
+    "Punjabi Bagh": (28.6689, 77.1319),
+    "Pusa Institute / Rajendra Nagar": (28.6382, 77.1631),
+    "RK Puram": (28.5660, 77.1767),
+    "Rabindra Nagar": (28.5988, 77.2248),
+    "Rafi Marg": (28.6186, 77.2102),
+    "Rajinder Nagar": (28.6398, 77.1852),
+    "Rajouri Garden": (28.6422, 77.1219),
+    "Rohini Sector 10": (28.7145, 77.1142),
+    "Rohini Sector 11": (28.7263, 77.1148),
+    "Rohini Sector 16": (28.7385, 77.1173),
+    "Rohini Sector 24": (28.7294, 77.0897),
+    "Rohini Sector 3": (28.7024, 77.1140),
+    "Rohini Sector 5 / Rithala": (28.7208, 77.1072),
+    "Rohini Sector 7": (28.7115, 77.1195),
+    "Rohini Sector 8": (28.7042, 77.1259),
+    "Rohini Sector 9": (28.7161, 77.1264),
+    "SDA / Hauz Khas": (28.5469, 77.1965),
+    "Saket": (28.5245, 77.2066),
+    "Saket / Saidulajab": (28.5189, 77.2021),
+    "Samaipur": (28.7453, 77.1355),
+    "Samaypur Badli": (28.7458, 77.1381),
+    "Sansad Marg": (28.6227, 77.2121),
+    "Sarai Kale Khan": (28.5892, 77.2569),
+    "Sarojini Nagar": (28.5744, 77.1994),
+    "Shahbad Dairy": (28.7514, 77.1157),
+    "Shahdara": (28.6736, 77.2896),
+    "Shahdara / Dilshad Garden": (28.6812, 77.3125),
+    "Siri Fort / Asian Games Village": (28.5542, 77.2149),
+    "South Extension": (28.5735, 77.2215),
+    "South Extension I": (28.5707, 77.2211),
+    "South Extension II": (28.5677, 77.2225),
+    "Subhash Nagar": (28.6406, 77.1052),
+    "Sukhdev Vihar / Okhla": (28.5608, 77.2725),
+    "Tagore Garden": (28.6438, 77.1128),
+    "Tilak Nagar": (28.6365, 77.0965),
+    "Uttam Nagar": (28.6247, 77.0653),
+    "Vasant Kunj": (28.5293, 77.1525),
+    "Vasant Vihar": (28.5594, 77.1592),
+    "Vishwas Nagar": (28.6632, 77.2951),
+    "Wazirpur": (28.6989, 77.1672),
+}
+
+
+def deterministic_int(seed_str: str, mod: int) -> int:
+    h = hashlib.sha256(seed_str.encode("utf-8")).hexdigest()
+    return int(h[:8], 16) % mod
+
+
+def parse_connectors(charger_type: str) -> List[str]:
+    t = charger_type.lower()
+    connectors = []
+    if "ccs-2" in t or "ccs2" in t:
+        connectors.append("CCS-2")
+    if "type 2" in t:
+        connectors.append("Type 2 AC")
+    if "dc-001" in t or ("dc fast" in t and "ccs" not in t and "leccs" not in t and "ola" not in t):
+        connectors.append("Bharat DC-001")
+    if "chademo" in t:
+        connectors.append("CHAdeMO")
+    if "leccs" in t or "ather" in t:
+        connectors.append("LECCS (Ather)")
+    if "ola" in t:
+        connectors.append("Ola Hypercharger")
+    if "iec 60309" in t:
+        connectors.append("IEC 60309")
+    if "ac-001" in t:
+        connectors.append("Bharat AC-001")
+    if "smart socket" in t or "smart plug" in t or "3.3 kw" in t or "ac slow" in t:
+        connectors.append("AC Smart Socket (3.3 kW)")
+    if not connectors:
+        connectors.append("Type 2 AC")
+    return list(dict.fromkeys(connectors))
+
+
+def parse_max_kw(speed_str: str, charger_type: str) -> float:
+    nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*kW", speed_str + " " + charger_type, re.I)]
+    return max(nums) if nums else 15.0
+
+
+def parse_tariff(pricing_str: str) -> tuple[int, int]:
+    nums = [int(x) for x in re.findall(r"₹\s*(\d+)", pricing_str)]
+    if len(nums) >= 2:
+        return nums[0], nums[1]
+    if len(nums) == 1:
+        return nums[0], nums[0] + 3
+    return 14, 18
+
+
+def parse_network_group(operator: str) -> str:
+    op = operator.lower()
+    if "tata" in op:
+        return "Tata Power EZ Charge"
+    if "statiq" in op:
+        return "Statiq"
+    if "ather" in op:
+        return "Ather Grid"
+    if "ola" in op:
+        return "Ola Electric"
+    if "bajaj" in op:
+        return "Bajaj Chetak"
+    if "bolt" in op:
+        return "Bolt.Earth"
+    if "ndmc" in op or "eesl" in op:
+        return "NDMC / EESL"
+    if "jio" in op:
+        return "Jio-bp Pulse"
+    if "chargezone" in op:
+        return "ChargeZone"
+    if "brpl" in op or "bses" in op or "bypl" in op:
+        return "BSES (BRPL / BYPL)"
+    if "blusmart" in op:
+        return "BluSmart Charge"
+    if "zeon" in op:
+        return "Zeon Charging"
+    if "sunfuel" in op:
+        return "Sunfuel Electric"
+    return operator
+
+
+def derive_amenities(name: str, address: str, locality: str) -> List[Dict[str, Any]]:
+    text = f"{name} {address} {locality}".lower()
+    if any(k in text for k in ["mall", "pacific", "ambience", "promenade", "vegas", "tdi", "moments", "unity", "v3s", "citywalk", "select", "ansal", "cross river", "emporio"]):
+        return [
+            {"type": "Shopping Centre", "name": f"{locality} Mall & Retail", "walkMinutes": 1},
+            {"type": "Restroom", "name": "Mall Public Restrooms", "walkMinutes": 2},
+            {"type": "Cafe", "name": "Food Court & Coffee Lounge", "walkMinutes": 2},
+            {"type": "Seating Area", "name": "Indoor AC Waiting Lounge", "walkMinutes": 2},
+        ]
+    if any(k in text for k in ["hotel", "méridien", "maurya", "taj", "claridges", "hyatt", "imperial", "crowne", "holiday inn", "suryaa", "lalit", "eros hotel", "aloft", "marriott"]):
+        return [
+            {"type": "Cafe", "name": "Hotel Lobby Cafe & Dining", "walkMinutes": 1},
+            {"type": "Restroom", "name": "Hotel Lobby Restrooms", "walkMinutes": 1},
+            {"type": "Seating Area", "name": "Valet & Lobby Waiting Lounge", "walkMinutes": 1},
+        ]
+    if any(k in text for k in ["metro", "dmrc", "isbt", "railway"]):
+        return [
+            {"type": "Metro / Transit", "name": f"{locality} Metro Interchange", "walkMinutes": 2},
+            {"type": "Restroom", "name": "Concourse Restrooms", "walkMinutes": 2},
+            {"type": "Cafe", "name": "Station Kiosk & Beverages", "walkMinutes": 2},
+            {"type": "Seating Area", "name": "Covered Concourse Seating", "walkMinutes": 2},
+        ]
+    if any(k in text for k in ["hospital", "max", "fortis", "ganga ram", "blk"]):
+        return [
+            {"type": "Hospital / Pharmacy", "name": "24/7 Pharmacy & Medical Care", "walkMinutes": 1},
+            {"type": "Cafe", "name": "Hospital Cafeteria", "walkMinutes": 2},
+            {"type": "Restroom", "name": "Visitor Block Restrooms", "walkMinutes": 2},
+            {"type": "Seating Area", "name": "Visitor Waiting Pavilion", "walkMinutes": 1},
+        ]
+    if any(k in text for k in ["blue tokai", "chaayos"]):
+        return [
+            {"type": "Cafe", "name": "Blue Tokai / Chaayos Cafe", "walkMinutes": 1},
+            {"type": "Restroom", "name": "Cafe & Market Restrooms", "walkMinutes": 1},
+            {"type": "Seating Area", "name": "Cafe Seating & Wi-Fi", "walkMinutes": 1},
+        ]
+    if any(k in text for k in ["iocl", "bpcl", "hpcl", "petrol", "filling", "service station", "auto care"]):
+        return [
+            {"type": "Restroom", "name": "Fuel Station Restrooms", "walkMinutes": 1},
+            {"type": "Cafe", "name": "In-Station Convenience Mart", "walkMinutes": 1},
+            {"type": "Seating Area", "name": "Air & Tyre Care Bay Seating", "walkMinutes": 1},
+        ]
+    return [
+        {"type": "Cafe", "name": f"{locality} Market Eateries", "walkMinutes": 3},
+        {"type": "Shopping Centre", "name": f"{locality} Commercial Complex", "walkMinutes": 2},
+        {"type": "Restroom", "name": "Public Convenience Facility", "walkMinutes": 3},
+        {"type": "Seating Area", "name": "Shaded Market Seating", "walkMinutes": 2},
+    ]
+
+
+def build_ports(sid: str, connectors: List[str], max_kw: float, charger_type: str) -> List[Dict[str, Any]]:
+    is_dual = "dual" in charger_type.lower() or len(connectors) > 1 or max_kw >= 50
+    num_ports = 3 if (len(connectors) >= 3 or "superhub" in sid.lower()) else (2 if is_dual else 2)
+    ports = []
+    for p_idx in range(num_ports):
+        conn = connectors[p_idx % len(connectors)]
+        if conn in ["CCS-2", "CHAdeMO", "Ola Hypercharger", "LECCS (Ather)"]:
+            power = max_kw
+        elif "Type 2" in conn and max_kw >= 22:
+            power = 22.0
+        elif "DC-001" in conn:
+            power = 15.0
+        else:
+            power = 3.3
+        power = min(power, max_kw)
+        roll = deterministic_int(f"{sid}-port-{p_idx}", 100)
+        status = "Available" if roll < 60 else ("Occupied" if roll < 88 else "Out of Service")
+        ports.append({
+            "id": f"{sid}-P{p_idx + 1}",
+            "label": f"Port {p_idx + 1}",
+            "connector": conn,
+            "powerKw": round(power, 1),
+            "status": status,
+            "reservedBy": None,
+            "reservationExpiry": None,
+        })
+    if all(p["status"] == "Out of Service" for p in ports) and deterministic_int(sid + "keep", 10) > 1:
+        ports[0]["status"] = "Available"
+    return ports
+
+
+def load_stations_from_csv() -> List[Dict[str, Any]]:
+    with open(CSV_PATH, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    loc_counts: Dict[str, int] = {}
+    stations: List[Dict[str, Any]] = []
+    issue_pool = ["Cable Damaged", "Payment Terminal Down", "Screen Unresponsive", "Connector Latch Fault", "Parking Blocked"]
+    sample_notes = [
+        "Smooth fast charge, QR scan worked immediately.",
+        "Clean bay and well-lit parking near entrance.",
+        "Initiated via UPI without needing operator app.",
+        "Slight queue during evening peak, steady output.",
+        "Good voltage stability and accurate kWh metering.",
+    ]
+
+    for idx, row in enumerate(rows):
+        sid = f"DEL-{idx + 1:03d}"
+        loc = row["Locality"].strip()
+        base_lat, base_lng = LOCALITY_COORDS.get(loc, (28.6139, 77.2090))
+        c = loc_counts.get(loc, 0)
+        loc_counts[loc] = c + 1
+        if c > 0:
+            angle = (c * 137.5) * math.pi / 180.0
+            radius = 0.0022 * math.sqrt(c)
+            lat = round(base_lat + radius * math.cos(angle), 5)
+            lng = round(base_lng + radius * math.sin(angle), 5)
+        else:
+            lat = round(base_lat, 5)
+            lng = round(base_lng, 5)
+
+        connectors = parse_connectors(row["Charger Type"])
+        max_kw = parse_max_kw(row["Charging Speed"], row["Charger Type"])
+        t_min, t_max = parse_tariff(row["Pricing / Tariff"])
+        is_247 = "24/7" in row["Status / Access"]
+        network_group = parse_network_group(row["Operator / Network"])
+        ports = build_ports(sid, connectors, max_kw, row["Charger Type"])
+        amenities = derive_amenities(row["Station Name"], row["Address"], loc)
+
+        has_fault = any(p["status"] == "Out of Service" for p in ports)
+        total_48h = 6 + deterministic_int(sid + "chk", 18)
+        fail_48h = (2 + deterministic_int(sid + "fail", 4)) if has_fault else deterministic_int(sid + "fail0", 2)
+        success_48h = max(1, total_48h - fail_48h)
+        active_issues: List[str] = []
+        if has_fault:
+            active_issues.append(issue_pool[deterministic_int(sid + "iss1", len(issue_pool))])
+
+        check_ins = []
+        for ci in range(3):
+            is_ok = (ci < 2) or (not has_fault)
+            tag = active_issues[0] if (not is_ok and active_issues) else None
+            check_ins.append({
+                "id": f"{sid}-CI-{ci + 1}",
+                "driverName": ["Aarav M.", "Priya S.", "Rohan K.", "Neha V.", "Vikram D.", "Kabir T."][deterministic_int(f"{sid}-d-{ci}", 6)],
+                "vehicle": ["Tata Nexon.ev", "MG ZS EV", "Ather 450X", "Ola S1 Pro", "Hyundai Ioniq 5", "Bajaj Chetak"][deterministic_int(f"{sid}-v-{ci}", 6)],
+                "outcome": "Success" if is_ok else "Issue Reported",
+                "issueTag": tag,
+                "note": sample_notes[deterministic_int(f"{sid}-n-{ci}", len(sample_notes))] if is_ok else f"Reported {tag or 'port fault'} during plug-in attempt.",
+                "hoursAgo": 2 + ci * 9 + deterministic_int(f"{sid}-h-{ci}", 6),
+                "photoDataUrl": None,
+            })
+
+        voltage = 398 + deterministic_int(sid + "v", 14) if max_kw >= 15 else 228 + deterministic_int(sid + "v2", 8)
+        occupied_cnt = sum(1 for p in ports if p["status"] == "Occupied")
+        current_a = round((max_kw * 1000 / voltage) * (0.65 if occupied_cnt > 0 else 0.05), 1)
+        temp_c = 34 + deterministic_int(sid + "t", 12) + (8 if has_fault else 0)
+        error_code = "ConnectorLockFailure" if has_fault and deterministic_int(sid + "ec", 2) == 0 else ("GroundFailure" if has_fault else "NoError")
+
+        stations.append({
+            "id": sid,
+            "name": row["Station Name"].strip(),
+            "address": row["Address"].strip(),
+            "locality": loc,
+            "zone": row["Zone"].strip(),
+            "pinCode": row["PIN Code"].strip(),
+            "operator": row["Operator / Network"].strip(),
+            "networkGroup": network_group,
+            "chargerTypeRaw": row["Charger Type"].strip(),
+            "chargingSpeedRaw": row["Charging Speed"].strip(),
+            "supportedBrand": row["Supported Brand"].strip(),
+            "pricingRaw": row["Pricing / Tariff"].strip(),
+            "accessRaw": row["Status / Access"].strip(),
+            "lat": lat,
+            "lng": lng,
+            "connectors": connectors,
+            "maxKw": max_kw,
+            "tariffMin": t_min,
+            "tariffMax": t_max,
+            "is247": is_247,
+            "ports": ports,
+            "amenities": amenities,
+            "checkIns48hSuccess": success_48h,
+            "checkIns48hTotal": total_48h,
+            "activeIssues": active_issues,
+            "recentCheckIns": check_ins,
+            "dynamicTariffAdjustment": 0,
+            "telemetry": {
+                "ocppProtocol": "OCPP 2.0.1" if max_kw >= 30 else "OCPP 1.6J",
+                "ocpiVersion": "OCPI 2.2.1",
+                "voltageV": voltage,
+                "currentA": current_a,
+                "temperatureC": temp_c,
+                "errorCode": error_code,
+                "transformerLoadPct": 42 + deterministic_int(sid + "load", 48),
+            },
+        })
+    return stations
+
+
+class PlatformStore:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stations: List[Dict[str, Any]] = load_stations_from_csv()
+        self.last_sync_ms: int = int(time.time() * 1000)
+        self.sync_latency_ms: int = 740
+        self.simulate_stale: bool = False
+        self.promo_consent: bool = True
+        self.wallet_balance_inr: float = 1850.0
+        self.ocpi_networks: Dict[str, bool] = {s["networkGroup"]: True for s in self.stations}
+        self.reservations: List[Dict[str, Any]] = []
+        self.transactions: List[Dict[str, Any]] = [
+            {
+                "id": "TXN-90812",
+                "description": "Fast Charge Session (24.6 kWh)",
+                "stationName": "Tata Power - Irwin Road Connaught Place",
+                "networkGroup": "Tata Power EZ Charge",
+                "amountInr": 492.0,
+                "method": "UPI",
+                "status": "Confirmed",
+                "timestamp": int(time.time() * 1000) - 5 * 3600 * 1000,
+            },
+            {
+                "id": "TXN-90788",
+                "description": "20-Min Advance Slot Hold",
+                "stationName": "Statiq - Defence Colony Hub",
+                "networkGroup": "Statiq",
+                "amountInr": 25.0,
+                "method": "Digital Wallet",
+                "status": "Confirmed",
+                "timestamp": int(time.time() * 1000) - 26 * 3600 * 1000,
+            },
+        ]
+        self.schedules: List[Dict[str, Any]] = [
+            {
+                "id": "SCH-101",
+                "type": "Home Charger",
+                "stationName": "Home Wallbox 7.4 kW (Delhi ToD Off-Peak)",
+                "vehicleName": "Tata Nexon.ev LR (45 kWh)",
+                "startHour": "23:00",
+                "endHour": "05:00",
+                "targetSoc": 90,
+                "offPeakRate": 6.5,
+                "estimatedSavingsInr": 218,
+                "status": "Scheduled",
+                "conflictReason": None,
+            }
+        ]
+        self.fleet_units: List[Dict[str, Any]] = [
+            {"id": "FLT-101", "fleetName": "BluSmart Airport Express", "vehicleModel": "Tata Xpres-T EV", "plateNumber": "DL-1ZC-4821", "connector": "Bharat DC-001", "socPct": 19, "priority": "Critical", "assignedDepotId": "DEL-099", "assignedDepotName": "BluSmart EV Charging Superhub - Aerocity", "kwhLastBatch": 142.5, "invoiceStatus": "Pending Batch"},
+            {"id": "FLT-102", "fleetName": "BluSmart Airport Express", "vehicleModel": "MG ZS EV Fleet", "plateNumber": "DL-1ZC-5109", "connector": "CCS-2", "socPct": 31, "priority": "High", "assignedDepotId": "DEL-100", "assignedDepotName": "BluSmart EV Charging Superhub - Vasant Kunj", "kwhLastBatch": 198.2, "invoiceStatus": "Pending Batch"},
+            {"id": "FLT-103", "fleetName": "Delhi Metro Last-Mile Logistics", "vehicleModel": "Tata Tigor EV", "plateNumber": "DL-1CE-8834", "connector": "Bharat DC-001", "socPct": 48, "priority": "Standard", "assignedDepotId": "DEL-027", "assignedDepotName": "REIL - Mohan Cooperative Industrial Estate", "kwhLastBatch": 112.0, "invoiceStatus": "Invoiced"},
+            {"id": "FLT-104", "fleetName": "NCR Corporate Shuttle", "vehicleModel": "BYD e6 MPV", "plateNumber": "DL-1VC-2290", "connector": "CCS-2", "socPct": 24, "priority": "Critical", "assignedDepotId": "DEL-026", "assignedDepotName": "Tata Power - Okhla Phase 1 Charging Station", "kwhLastBatch": 234.8, "invoiceStatus": "Pending Batch"},
+            {"id": "FLT-105", "fleetName": "QuickCommerce 2W Fleet", "vehicleModel": "Ather 450X Fleet", "plateNumber": "DL-3SE-7712", "connector": "LECCS (Ather)", "socPct": 62, "priority": "Standard", "assignedDepotId": "DEL-076", "assignedDepotName": "Ather Grid - Green Park Main Market", "kwhLastBatch": 38.4, "invoiceStatus": "Paid"},
+        ]
+        self.maintenance_tickets: List[Dict[str, Any]] = self._build_initial_tickets()
+        self.ocpp_logs: List[Dict[str, Any]] = [
+            {
+                "id": "CMD-1",
+                "stationId": "DEL-005",
+                "stationName": "Tata Power - Irwin Road Connaught Place",
+                "command": "Heartbeat.req",
+                "result": "Accepted (OCPP 2.0.1 • 412ms)",
+                "ts": int(time.time() * 1000) - 45000,
+            }
+        ]
+        self.users: Dict[str, Dict[str, Any]] = {}
+        self.sessions: Dict[str, str] = {}
+        self._seed_users()
+
+    @staticmethod
+    def _hash_pw(password: str, salt: str) -> str:
+        return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+
+    def _seed_users(self) -> None:
+        op_email = os.getenv("OPERATOR_EMAIL", "ops.admin@voltgrid.in").strip().lower()
+        op_pass = os.getenv("OPERATOR_PASSWORD", "VoltGrid#Ops2026")
+        for email, name, role, pw in [
+            ("driver@voltgrid.in", "Pradyumna S.", "driver", "driver123"),
+            (op_email, "Delhi Grid Ops Admin", "operator", op_pass),
+        ]:
+            salt = secrets.token_hex(16)
+            self.users[email] = {
+                "id": f"USR-{len(self.users) + 101}",
+                "email": email,
+                "name": name,
+                "role": role,
+                "salt": salt,
+                "pwHash": self._hash_pw(pw, salt),
+            }
+
+    def _build_initial_tickets(self) -> List[Dict[str, Any]]:
+        techs = [
+            "Rajesh Sharma (South/Central)",
+            "Amit Verma (West/Dwarka)",
+            "Sandeep Kumar (North/NW)",
+            "Imran Ali (East/Shahdara)",
+        ]
+        faulted = [s for s in self.stations if any(p["status"] == "Out of Service" for p in s["ports"])][:10]
+        tickets = []
+        for idx, st in enumerate(faulted):
+            port = next((p for p in st["ports"] if p["status"] == "Out of Service"), st["ports"][0])
+            tickets.append({
+                "id": f"TKT-{2400 + idx}",
+                "stationId": st["id"],
+                "stationName": st["name"],
+                "zone": st["zone"],
+                "portId": port["id"],
+                "faultSource": "OCPP Telemetry" if idx % 2 == 0 else "Driver Check-In",
+                "issueSummary": st["activeIssues"][0] if st["activeIssues"] else "Charging gun interlock fault",
+                "errorCode": st["telemetry"]["errorCode"] if st["telemetry"]["errorCode"] != "NoError" else "ConnectorLockFailure",
+                "priority": "Critical" if idx < 3 else ("High" if idx < 7 else "Normal"),
+                "status": "Open" if idx < 2 else ("Dispatched" if idx < 6 else "In Progress"),
+                "assignedTechnician": techs[idx % len(techs)],
+                "createdAt": int(time.time() * 1000) - (idx + 1) * 1680000,
+            })
+        return tickets
+
+    def tick_sync(self) -> None:
+        with self.lock:
+            now_ms = int(time.time() * 1000)
+            # Expire reservations automatically
+            for res in self.reservations:
+                if res["status"] == "Active" and now_ms > res["expiresAt"]:
+                    res["status"] = "Expired"
+                    for st in self.stations:
+                        if st["id"] == res["stationId"]:
+                            for p in st["ports"]:
+                                if p["id"] == res["portId"]:
+                                    p["status"] = "Available"
+                                    p["reservedBy"] = None
+                                    p["reservationExpiry"] = None
+
+            if self.simulate_stale:
+                return
+
+            # Simulate <5s OCPP/OCPI port state updates
+            for _ in range(3):
+                st = random.choice(self.stations)
+                if st.get("underMaintenance"):
+                    continue
+                p = random.choice(st["ports"])
+                if p.get("reservedBy"):
+                    continue
+                if p["status"] == "Available":
+                    p["status"] = "Occupied"
+                elif p["status"] == "Occupied":
+                    p["status"] = "Available"
+                occ = sum(1 for pt in st["ports"] if pt["status"] == "Occupied")
+                st["telemetry"]["voltageV"] = (396 + random.randint(0, 14)) if st["maxKw"] >= 15 else (226 + random.randint(0, 10))
+                st["telemetry"]["currentA"] = round((occ * st["maxKw"] * 1000) / 400 / 2.5, 1)
+                st["telemetry"]["transformerLoadPct"] = min(96, max(32, st["telemetry"]["transformerLoadPct"] + random.choice([-2, 0, 2])))
+
+            self.last_sync_ms = now_ms
+            self.sync_latency_ms = random.randint(410, 1380)
+
+
+store = PlatformStore()
+
+
+def background_sync_worker() -> None:
+    while True:
+        time.sleep(3.5)
+        try:
+            store.tick_sync()
+        except Exception:
+            pass
+
+
+threading.Thread(target=background_sync_worker, daemon=True).start()
+
+app = FastAPI(title="VoltGrid Delhi EV Charging Platform")
+
+allowed_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health_check():
+    with store.lock:
+        return {"status": "ok", "stations": len(store.stations), "lastSyncMs": store.last_sync_ms}
+
+
+class ReserveReq(BaseModel):
+    stationId: str
+    portId: str
+    durationMinutes: int
+    paymentMethod: str
+
+
+class CancelResReq(BaseModel):
+    reservationId: str
+
+
+class CheckInReq(BaseModel):
+    stationId: str
+    driverName: str
+    vehicleName: str
+    outcome: str
+    issueTag: Optional[str] = None
+    note: str = ""
+    photoDataUrl: Optional[str] = None
+
+
+class ScheduleReq(BaseModel):
+    type: str
+    stationId: Optional[str] = None
+    stationName: str
+    vehicleName: str
+    batteryKwh: float
+    startHour: str
+    endHour: str
+    targetSoc: int
+
+
+class OcppCmdReq(BaseModel):
+    stationId: str
+    command: str
+
+
+class DynamicTariffReq(BaseModel):
+    stationId: str
+    deltaInr: float
+
+
+class TicketUpdateReq(BaseModel):
+    ticketId: str
+    status: str
+    technician: Optional[str] = None
+
+
+class FleetPriorityReq(BaseModel):
+    unitId: str
+    priority: str
+
+
+class BatchInvoiceReq(BaseModel):
+    fleetName: Optional[str] = None
+
+
+class PaymentRecordReq(BaseModel):
+    stationId: str
+    portId: str
+    description: str
+    stationName: str
+    networkGroup: str
+    amountInr: float
+    method: str
+
+
+class OcpiToggleReq(BaseModel):
+    network: str
+
+
+class ToggleBoolReq(BaseModel):
+    value: bool
+
+
+class WalletTopUpReq(BaseModel):
+    amountInr: float
+
+
+class RegisterReq(BaseModel):
+    name: str
+    email: str
+    password: str
+    role: str = "driver"
+
+
+class LoginReq(BaseModel):
+    email: str
+    password: str
+
+
+def _public_user(u: Dict[str, Any]) -> Dict[str, Any]:
+    return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"]}
+
+
+def require_user(authorization: Optional[str]) -> Dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Please sign in to perform this action.")
+    token = authorization[7:].strip()
+    email = store.sessions.get(token)
+    if not email or email not in store.users:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    return store.users[email]
+
+
+def require_operator(authorization: Optional[str]) -> Dict[str, Any]:
+    user = require_user(authorization)
+    if user["role"] != "operator":
+        raise HTTPException(status_code=403, detail="Operator account required for this action.")
+    return user
+
+
+@app.post("/api/auth/register")
+def register_user(req: RegisterReq):
+    email = req.email.strip().lower()
+    name = req.name.strip()
+    if req.role and req.role != "driver":
+        raise HTTPException(status_code=403, detail="Public registration is restricted to EV Driver accounts only.")
+    role = "driver"
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    if not name:
+        raise HTTPException(status_code=400, detail="Full name is required.")
+    with store.lock:
+        if email in store.users:
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        salt = secrets.token_hex(16)
+        user = {
+            "id": f"USR-{len(store.users) + 101}",
+            "email": email,
+            "name": name,
+            "role": role,
+            "salt": salt,
+            "pwHash": store._hash_pw(req.password, salt),
+        }
+        store.users[email] = user
+        token = secrets.token_urlsafe(32)
+        store.sessions[token] = email
+        return {"ok": True, "token": token, "user": _public_user(user)}
+
+
+@app.post("/api/auth/login")
+def login_user(req: LoginReq):
+    email = req.email.strip().lower()
+    with store.lock:
+        user = store.users.get(email)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        candidate = store._hash_pw(req.password, user["salt"])
+        if not hmac.compare_digest(candidate, user["pwHash"]):
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        token = secrets.token_urlsafe(32)
+        store.sessions[token] = email
+        return {"ok": True, "token": token, "user": _public_user(user)}
+
+
+@app.post("/api/auth/logout")
+def logout_user(authorization: Optional[str] = Header(default=None)):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+        with store.lock:
+            store.sessions.pop(token, None)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def get_me(authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        user = require_user(authorization)
+        return {"user": _public_user(user)}
+
+
+@app.get("/api/state")
+def get_state():
+    with store.lock:
+        now_ms = int(time.time() * 1000)
+        return {
+            "stations": store.stations,
+            "lastSyncMs": store.last_sync_ms,
+            "syncLatencyMs": store.sync_latency_ms,
+            "simulateStale": store.simulate_stale,
+            "isDataStale": (now_ms - store.last_sync_ms) > 5000,
+            "serverNowMs": now_ms,
+            "ocpiNetworks": store.ocpi_networks,
+            "reservations": store.reservations,
+            "transactions": store.transactions,
+            "walletBalanceInr": store.wallet_balance_inr,
+            "schedules": store.schedules,
+            "maintenanceTickets": store.maintenance_tickets,
+            "fleetUnits": store.fleet_units,
+            "promoConsent": store.promo_consent,
+            "ocppLogs": store.ocpp_logs,
+        }
+
+
+@app.post("/api/simulate-stale")
+def set_stale(req: ToggleBoolReq):
+    with store.lock:
+        store.simulate_stale = req.value
+        if not req.value:
+            store.last_sync_ms = int(time.time() * 1000)
+        return {"simulateStale": store.simulate_stale}
+
+
+@app.post("/api/promo-consent")
+def set_promo_consent(req: ToggleBoolReq):
+    with store.lock:
+        store.promo_consent = req.value
+        return {"promoConsent": store.promo_consent}
+
+
+@app.post("/api/ocpi/toggle")
+def toggle_ocpi(req: OcpiToggleReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        curr = store.ocpi_networks.get(req.network, True)
+        store.ocpi_networks[req.network] = not curr
+        return {"ocpiNetworks": store.ocpi_networks}
+
+
+@app.post("/api/reserve")
+def reserve_port(req: ReserveReq, authorization: Optional[str] = Header(default=None)):
+    if req.durationMinutes not in (15, 20, 25, 30):
+        raise HTTPException(status_code=400, detail="Reservation duration must be 15 to 30 minutes (FR-05).")
+    with store.lock:
+        require_user(authorization)
+        st = next((s for s in store.stations if s["id"] == req.stationId), None)
+        if not st:
+            raise HTTPException(status_code=404, detail="Station not found")
+        port = next((p for p in st["ports"] if p["id"] == req.portId), None)
+        if not port:
+            raise HTTPException(status_code=404, detail="Port not found")
+        if port["status"] != "Available":
+            return JSONResponse(status_code=409, content={"ok": False, "message": f"Conflict: {port['label']} is currently {port['status']}."})
+        fee = 25.0
+        if req.paymentMethod == "Digital Wallet" and store.wallet_balance_inr < fee:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Insufficient EV Wallet balance for ₹25 hold."})
+        if req.paymentMethod == "Digital Wallet":
+            store.wallet_balance_inr = round(store.wallet_balance_inr - fee, 2)
+
+        now_ms = int(time.time() * 1000)
+        exp_ms = now_ms + req.durationMinutes * 60 * 1000
+        port["status"] = "Occupied"
+        port["reservedBy"] = "You (Driver)"
+        port["reservationExpiry"] = exp_ms
+
+        res = {
+            "id": f"RES-{random.randint(10000, 99999)}",
+            "stationId": st["id"],
+            "stationName": st["name"],
+            "portId": port["id"],
+            "portLabel": port["label"],
+            "connector": port["connector"],
+            "durationMinutes": req.durationMinutes,
+            "createdAt": now_ms,
+            "expiresAt": exp_ms,
+            "status": "Active",
+            "bookingFeeInr": fee,
+            "paymentMethod": req.paymentMethod,
+        }
+        store.reservations.insert(0, res)
+        store.transactions.insert(0, {
+            "id": f"TXN-{random.randint(10000, 99999)}",
+            "description": f"{req.durationMinutes}-min Slot Reservation ({port['label']})",
+            "stationName": st["name"],
+            "networkGroup": st["networkGroup"],
+            "amountInr": fee,
+            "method": req.paymentMethod,
+            "status": "Confirmed",
+            "timestamp": now_ms,
+        })
+        return {"ok": True, "message": f"Reserved {port['label']} for {req.durationMinutes} minutes.", "reservation": res}
+
+
+@app.post("/api/cancel-reservation")
+def cancel_reservation(req: CancelResReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_user(authorization)
+        res = next((r for r in store.reservations if r["id"] == req.reservationId), None)
+        if not res or res["status"] != "Active":
+            return {"ok": False}
+        res["status"] = "Cancelled"
+        for st in store.stations:
+            if st["id"] == res["stationId"]:
+                for p in st["ports"]:
+                    if p["id"] == res["portId"]:
+                        p["status"] = "Available"
+                        p["reservedBy"] = None
+                        p["reservationExpiry"] = None
+        return {"ok": True}
+
+
+@app.post("/api/session/pay")
+def pay_session(req: PaymentRecordReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_user(authorization)
+        if req.method == "Digital Wallet" and store.wallet_balance_inr < req.amountInr:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Insufficient EV Wallet balance. Top up or use UPI/Card."})
+        if req.method == "Digital Wallet":
+            store.wallet_balance_inr = round(store.wallet_balance_inr - req.amountInr, 2)
+
+        now_ms = int(time.time() * 1000)
+        txn = {
+            "id": f"TXN-{random.randint(10000, 99999)}",
+            "description": req.description,
+            "stationName": req.stationName,
+            "networkGroup": req.networkGroup,
+            "amountInr": round(req.amountInr, 2),
+            "method": req.method,
+            "status": "Confirmed",
+            "timestamp": now_ms,
+        }
+        store.transactions.insert(0, txn)
+        for st in store.stations:
+            if st["id"] == req.stationId:
+                for p in st["ports"]:
+                    if p["id"] == req.portId:
+                        p["status"] = "Available"
+                        p["reservedBy"] = None
+                        p["reservationExpiry"] = None
+        return {"ok": True, "transaction": txn, "walletBalanceInr": store.wallet_balance_inr}
+
+
+@app.post("/api/wallet/topup")
+def topup_wallet(req: WalletTopUpReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_user(authorization)
+        store.wallet_balance_inr = round(store.wallet_balance_inr + max(50, req.amountInr), 2)
+        return {"walletBalanceInr": store.wallet_balance_inr}
+
+
+@app.post("/api/checkin")
+def submit_checkin(req: CheckInReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        user = require_user(authorization)
+        st = next((s for s in store.stations if s["id"] == req.stationId), None)
+        if not st:
+            raise HTTPException(status_code=404, detail="Station not found")
+        st["checkIns48hTotal"] += 1
+        if req.outcome == "Success":
+            st["checkIns48hSuccess"] += 1
+        elif req.issueTag and req.issueTag not in st["activeIssues"]:
+            st["activeIssues"].insert(0, req.issueTag)
+
+        st["recentCheckIns"].insert(0, {
+            "id": f"CI-{int(time.time() * 1000)}",
+            "driverName": req.driverName or "Driver",
+            "vehicle": req.vehicleName,
+            "outcome": req.outcome,
+            "issueTag": req.issueTag if req.outcome == "Issue Reported" else None,
+            "note": req.note or ("Charged smoothly." if req.outcome == "Success" else f"Reported {req.issueTag}"),
+            "hoursAgo": 0,
+            "photoDataUrl": req.photoDataUrl,
+        })
+
+        ticket_created = None
+        if req.outcome == "Issue Reported":
+            tag = req.issueTag or "Reported Equipment Fault"
+            st["underMaintenance"] = True
+            st["telemetry"]["errorCode"] = "UnderVoltage" if tag == "Power Outage" else "DriverReportedFault"
+            for p in st["ports"]:
+                p["status"] = "Out of Service"
+                p["reservedBy"] = None
+                p["reservationExpiry"] = None
+
+            port = st["ports"][0]
+            ticket_created = {
+                "id": f"TKT-{random.randint(3000, 9999)}",
+                "stationId": st["id"],
+                "stationName": st["name"],
+                "zone": st["zone"],
+                "portId": port["id"],
+                "faultSource": "Driver Check-In",
+                "issueSummary": f"{tag}: {req.note or 'Crowdsourced fault report'}",
+                "errorCode": st["telemetry"]["errorCode"],
+                "priority": "Critical" if tag in ("Power Outage", "Cable Damaged") else "High",
+                "status": "Open",
+                "assignedTechnician": "Auto-Dispatch Queue",
+                "createdAt": int(time.time() * 1000),
+            }
+            store.maintenance_tickets.insert(0, ticket_created)
+        return {"ok": True, "ticketCreated": ticket_created}
+
+
+@app.post("/api/schedule")
+def add_schedule(req: ScheduleReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_user(authorization)
+        conflict = any(s["startHour"] == req.startHour for s in store.schedules)
+        needed_kwh = max(5.0, ((req.targetSoc - 25) / 100.0) * req.batteryKwh)
+        off_peak = 6.5 if req.type == "Home Charger" else 11.0
+        savings = round(needed_kwh * (18.5 - off_peak))
+        item = {
+            "id": f"SCH-{random.randint(100, 999)}",
+            "type": req.type,
+            "stationId": req.stationId,
+            "stationName": req.stationName,
+            "vehicleName": req.vehicleName,
+            "startHour": req.startHour,
+            "endHour": req.endHour,
+            "targetSoc": req.targetSoc,
+            "offPeakRate": off_peak,
+            "estimatedSavingsInr": savings,
+            "status": "Conflict Detected" if conflict else "Scheduled",
+            "conflictReason": f"Overlaps with existing {req.startHour} window" if conflict else None,
+        }
+        store.schedules.insert(0, item)
+        return {"ok": True, "schedule": item}
+
+
+@app.post("/api/ocpp-command")
+def run_ocpp_command(req: OcppCmdReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        st = next((s for s in store.stations if s["id"] == req.stationId), None)
+        if not st:
+            raise HTTPException(status_code=404, detail="Station not found")
+        if req.command in ("SoftReset", "ClearDiagnostics"):
+            for p in st["ports"]:
+                if p["status"] == "Out of Service":
+                    p["status"] = "Available"
+            st["telemetry"]["errorCode"] = "NoError"
+            st["telemetry"]["temperatureC"] = min(39, st["telemetry"]["temperatureC"])
+        log = {
+            "id": f"CMD-{int(time.time() * 1000)}",
+            "stationId": st["id"],
+            "stationName": st["name"],
+            "command": f"{req.command}.req",
+            "result": f"Accepted ({st['telemetry']['ocppProtocol']} • {random.randint(210, 490)}ms)",
+            "ts": int(time.time() * 1000),
+        }
+        store.ocpp_logs.insert(0, log)
+        store.ocpp_logs = store.ocpp_logs[:18]
+        return {"ok": True, "log": log}
+
+
+@app.post("/api/dynamic-tariff")
+def set_dynamic_tariff(req: DynamicTariffReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        st = next((s for s in store.stations if s["id"] == req.stationId), None)
+        if not st:
+            raise HTTPException(status_code=404, detail="Station not found")
+        st["dynamicTariffAdjustment"] = round(req.deltaInr, 1)
+        return {"ok": True}
+
+
+@app.post("/api/tickets/update")
+def update_ticket(req: TicketUpdateReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        tkt = next((t for t in store.maintenance_tickets if t["id"] == req.ticketId), None)
+        if not tkt:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        tkt["status"] = req.status
+        if req.technician:
+            tkt["assignedTechnician"] = req.technician
+        if req.status == "Resolved":
+            other_open = any(
+                t["stationId"] == tkt["stationId"] and t["id"] != tkt["id"] and t["status"] != "Resolved"
+                for t in store.maintenance_tickets
+            )
+            if not other_open:
+                for st in store.stations:
+                    if st["id"] == tkt["stationId"]:
+                        st["underMaintenance"] = False
+                        st["activeIssues"] = []
+                        st["telemetry"]["errorCode"] = "NoError"
+                        for p in st["ports"]:
+                            if p["status"] == "Out of Service":
+                                p["status"] = "Available"
+        return {"ok": True}
+
+
+@app.post("/api/fleet/priority")
+def set_fleet_priority(req: FleetPriorityReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        for u in store.fleet_units:
+            if u["id"] == req.unitId:
+                u["priority"] = req.priority
+        return {"ok": True}
+
+
+@app.post("/api/fleet/batch-invoice")
+def batch_invoice(req: BatchInvoiceReq, authorization: Optional[str] = Header(default=None)):
+    with store.lock:
+        require_operator(authorization)
+        count = 0
+        for u in store.fleet_units:
+            if u["invoiceStatus"] == "Pending Batch" and (not req.fleetName or u["fleetName"] == req.fleetName):
+                u["invoiceStatus"] = "Invoiced"
+                count += 1
+        return {"ok": True, "invoicedCount": count}
+
+
+@app.get("/api/csv")
+def download_csv():
+    return FileResponse(CSV_PATH, media_type="text/csv", filename="ev_stations.csv")
+
+
+app.mount("/", StaticFiles(directory=PUBLIC_DIR, html=True), name="public")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    host = os.getenv("HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", "8080"))
+    uvicorn.run("server:app", host=host, port=port, reload=False)
