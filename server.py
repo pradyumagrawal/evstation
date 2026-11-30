@@ -1137,7 +1137,20 @@ def download_csv():
     )
 
 
-app.mount("/", StaticFiles(directory=PUBLIC_DIR, html=True), name="public")
+if os.path.isdir(PUBLIC_DIR):
+    app.mount("/", StaticFiles(directory=PUBLIC_DIR, html=True), name="public")
+elif os.path.isfile(os.path.join(ROOT_DIR, "index.html")):
+    app.mount("/", StaticFiles(directory=ROOT_DIR, html=True), name="public")
+else:
+    @app.get("/")
+    def missing_public_notice():
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": "Frontend directory 'public/' is missing from the repository.",
+                "fix": "Upload the 'public/' folder (index.html, styles.css, js/) to GitHub and redeploy.",
+            },
+        )
 
 
 if __name__ == "__main__":
