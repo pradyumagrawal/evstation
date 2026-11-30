@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoltGrid Delhi — EV Charging Station Finder &amp; Unified CPO Platform</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <div class="brand-logo" aria-hidden="true">⚡</div>
+            <div>
+              <div class="brand-title">VoltGrid Delhi <span class="brand-pill">SRS v1.0</span></div>
+              <div class="brand-sub">Unified EV Station Finder • 202 Live Stations • OCPP &amp; OCPI</div>
+            </div>
+          </div>
+
+          <div class="mode-switch" role="tablist" aria-label="Platform Mode">
+            <button class="mode-btn active" data-mode="driver">Driver App</button>
+            <button class="mode-btn" data-mode="operator">Operator &amp; Business</button>
+          </div>
+
+          <div class="topbar-right">
+            <div id="syncStatusPill" class="sync-pill fresh" title="FR-20 / NFR-01 Target: &lt; 5s port-state sync">
+              <span class="dot"></span>
+              <span id="syncStatusText">Synced 0.8s ago • &lt;5s SLA</span>
+            </div>
+            <button id="toggleStaleBtn" class="btn-ghost-sm" title="Test NFR-02 &amp; NFR-11 Stale Data Indicator">
+              Simulate Lag
+            </button>
+            <select id="globalVehicleSelect" class="select-compact" aria-label="Selected Vehicle"></select>
+            <a href="/api/csv" class="btn-ghost-sm" download="ev_stations.csv">Export CSV</a>
+            <div id="authSlot" style="display:inline-flex;align-items:center;gap:6px;">
+              <button id="openAuthModalBtn" class="btn-sky" style="padding:5px 11px;font-size:12px;">Sign In</button>
+            </div>
+          </div>
+        </div>
+
+        <nav id="subNav" class="subnav"></nav>
+      </header>
+
+      <div id="staleBanner" class="stale-banner hidden">
+        <span>⚠ <strong>Stale Telemetry Alert (NFR-02 / NFR-11):</strong> Last OCPP/OCPI port update exceeded the 5-second synchronization SLA. Displayed availability may lag real-time hardware state.</span>
+        <button id="resumeSyncBtn" class="btn-amber-sm">Resume Live Sync</button>
+      </div>
+
+      <main id="mainContent" class="main-content"></main>
+    </div>
+
+    <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+      <div class="auth-card">
+        <div class="auth-glow-bar"></div>
+        <div class="auth-header">
+          <div class="auth-brand-row">
+            <div class="auth-emblem" aria-hidden="true">⚡</div>
+            <div>
+              <h2 id="authModalTitle" class="auth-title">Welcome to VoltGrid</h2>
+              <p class="auth-subtitle">Unified Delhi EV Charging &amp; Network Access</p>
+            </div>
+          </div>
+          <button id="closeAuthModalBtn" class="auth-close-btn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="auth-tabs">
+          <button class="auth-tab-btn active" data-authtab="login">Sign In</button>
+          <button class="auth-tab-btn" data-authtab="register">Create Driver Account</button>
+        </div>
+
+        <div id="authErrorBox" class="auth-error hidden"></div>
+
+        <form id="loginForm" class="auth-form">
+          <div class="auth-field-group">
+            <label for="loginEmail" class="auth-label">Email Address</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">✉</span>
+              <input id="loginEmail" type="email" required placeholder="you@example.com" class="auth-input" />
+            </div>
+          </div>
+
+          <div class="auth-field-group">
+            <label for="loginPassword" class="auth-label">Password</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">🔒</span>
+              <input id="loginPassword" type="password" required placeholder="Enter your password" class="auth-input auth-input-pw" />
+              <button type="button" class="auth-pw-toggle" data-toggle-pw="loginPassword" aria-label="Show password">Show</button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn-primary auth-submit">Sign In to VoltGrid</button>
+
+          <div class="auth-footer-row">
+            <span class="auth-hint">Need a quick test?</span>
+            <button type="button" id="demoDriverBtn" class="btn-ghost-sm">Fill Demo Driver</button>
+          </div>
+        </form>
+
+        <form id="registerForm" class="auth-form hidden">
+          <div class="auth-field-group">
+            <label for="regName" class="auth-label">Full Name</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">👤</span>
+              <input id="regName" type="text" required placeholder="Aarav Mehta" class="auth-input" />
+            </div>
+          </div>
+
+          <div class="auth-field-group">
+            <label for="regEmail" class="auth-label">Email Address</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">✉</span>
+              <input id="regEmail" type="email" required placeholder="aarav@example.com" class="auth-input" />
+            </div>
+          </div>
+
+          <div class="auth-field-group">
+            <label for="regPassword" class="auth-label">Password <span style="color:var(--text-500);">(min 6 characters)</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">🔒</span>
+              <input id="regPassword" type="password" minlength="6" required placeholder="Create a strong password" class="auth-input auth-input-pw" />
+              <button type="button" class="auth-pw-toggle" data-toggle-pw="regPassword" aria-label="Show password">Show</button>
+            </div>
+          </div>
+
+          <div class="auth-role-note">
+            <span>🚗 Registers as <strong>EV Driver</strong></span>
+            <span style="color:var(--text-500);">•</span>
+            <span>Operator accounts are admin-provisioned</span>
+          </div>
+
+          <button type="submit" class="btn-sky auth-submit">Create Driver Account</button>
+        </form>
+
+        <div class="auth-security-foot">
+          Protected with PBKDF2-SHA256 &amp; role-based access (NFR-05)
+        </div>
+      </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
